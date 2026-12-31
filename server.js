@@ -15,33 +15,48 @@ const PRODUCTION_RATES = {
 // Toyota Poka-Yoke: Input Boundary Validation
 function validateJanitorialBid(data) {
   if (!data || typeof data !== 'object') return { valid: false, error: "Payload must be an object." };
+  
   const sqft = Number(data.squareFootage);
   if (isNaN(sqft) || sqft <= 0 || sqft > 1000000) {
     return { valid: false, error: "Square footage must be a positive number up to 1,000,000 (Poka-Yoke)." };
   }
-  const freq = Number(data.daysPerWeek || 5);
-  if (isNaN(freq) || freq < 1 || freq > 7) {
-    return { valid: false, error: "Frequency must be between 1 and 7 days per week." };
+  
+  const freq = Number(data.daysPerWeek !== undefined ? data.daysPerWeek : 5);
+  if (isNaN(freq) || !Number.isInteger(freq) || freq < 1 || freq > 7) {
+    return { valid: false, error: "Frequency must be an integer between 1 and 7 days per week." };
   }
+  
   const facility = String(data.facilityType || "OFFICE").toUpperCase();
   if (!PRODUCTION_RATES[facility]) {
     return { valid: false, error: "Invalid facility type. Must be OFFICE, MEDICAL, INDUSTRIAL, or SCHOOL." };
   }
+
+  const rate = Number(data.hourlyBillingRate !== undefined ? data.hourlyBillingRate : 35);
+  if (isNaN(rate) || rate < 15 || rate > 500) {
+    return { valid: false, error: "Hourly billing rate must be a valid number between $15.00 and $500.00." };
+  }
+
   return { valid: true };
 }
 
 // NASA Deterministic Calculation
 function calculateJanitorialBid(sqft, facilityType = "OFFICE", daysPerWeek = 5, hourlyBillingRate = 35) {
-  const rate = PRODUCTION_RATES[facilityType.toUpperCase()] || 2500;
-  const hoursPerCleaning = sqft / rate;
-  const weeklyHours = hoursPerCleaning * daysPerWeek;
+  // Poka-Yoke internal sanitization
+  const safeSqft = Math.max(0, Number(sqft) || 0);
+  const cleanType = String(facilityType || "OFFICE").toUpperCase();
+  const rate = PRODUCTION_RATES[cleanType] || 2500;
+  const safeDays = Math.max(1, Math.min(7, Math.round(Number(daysPerWeek) || 5)));
+  const safeHourly = Math.max(15, Math.min(500, Number(hourlyBillingRate) || 35));
+
+  const hoursPerCleaning = safeSqft / rate;
+  const weeklyHours = hoursPerCleaning * safeDays;
   const monthlyHours = weeklyHours * 4.33; // Standard 4.33 weeks per month
-  const monthlyCost = monthlyHours * hourlyBillingRate;
-  const perCleaningPrice = monthlyCost / (daysPerWeek * 4.33);
+  const monthlyCost = monthlyHours * safeHourly;
+  const perCleaningPrice = safeDays > 0 ? monthlyCost / (safeDays * 4.33) : 0;
 
   return {
-    facilityType: facilityType.toUpperCase(),
-    squareFootage: sqft,
+    facilityType: cleanType,
+    squareFootage: safeSqft,
     hoursPerCleaning: Number(hoursPerCleaning.toFixed(2)),
     monthlyHours: Number(monthlyHours.toFixed(2)),
     perCleaningPrice: Number(perCleaningPrice.toFixed(2)),
@@ -80,8 +95,8 @@ const server = http.createServer((req, res) => {
         const result = calculateJanitorialBid(
           Number(parsed.squareFootage),
           parsed.facilityType,
-          Number(parsed.daysPerWeek || 5),
-          Number(parsed.hourlyBillingRate || 35)
+          Number(parsed.daysPerWeek !== undefined ? parsed.daysPerWeek : 5),
+          Number(parsed.hourlyBillingRate !== undefined ? parsed.hourlyBillingRate : 35)
         );
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ success: true, contract: result }));
